@@ -95,12 +95,15 @@ for (let n = 0; n <= NMAX; n++) {
 function J(n, x){ const f = x/DX, i = f|0; if (i >= NX-1) return 0; const a = JT[n*NX+i]; return a + (JT[n*NX+i+1]-a)*(f-i); }
 
 const modes = []; // {n,k,amp,th}
+// Freier Rand (wie bei Chladni & Handpan): Die Platte darf am Rand schwingen.
+// Deshalb nehmen wir die Nullstellen der Ableitung J_n'(k) – so ist der Rand kein Knoten
+// und der Sand sammelt sich nicht dort.
 for (let n = 0; n <= NMAX; n++) {
-  let prev = J(n, 0.3);
-  for (let i = Math.round(0.3/DX)+1; i < NX-1; i++) {
-    const v = JT[n*NX+i];
-    if ((v > 0) !== (prev > 0) && i*DX < XMAX - 1) modes.push({n, k: i*DX, amp: 0, th: 0});
-    prev = v;
+  let prev = JT[n*NX+16] - JT[n*NX+15];
+  for (let i = 17; i < NX-1; i++) {
+    const d = JT[n*NX+i] - JT[n*NX+i-1];
+    if ((d > 0) !== (prev > 0) && i*DX < XMAX - 1) modes.push({n, k: i*DX, amp: 0, th: 0});
+    prev = d;
   }
 }
 const C0 = 147 / 25;   // D3 (147 Hz) → k≈5 bei Größe 1
@@ -171,7 +174,7 @@ function computeField(){
 }
 
 // ---------- Sand ----------
-const NP = innerWidth < 700 ? 40000 : 65000;
+const NP = 40000;
 const P = new Float32Array(NP*2);
 let seed = 1234567;
 function rnd(){ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; }
@@ -184,24 +187,48 @@ function scatter(){
 scatter();
 document.getElementById('scatter').onclick = scatter;
 
+// Körner können sich nicht beliebig stapeln: feines Belegungsraster, volle Zellen schieben Körner weg
+const D = 220, CNT = new Uint16Array(D*D);
+const CAP = Math.max(4, Math.ceil(NP / (Math.PI*(D/2)*(D/2)) * 7));  // ein paar Körner dürfen überlappen
+const CJ = 5 / D;
 function stepSand(){
-  if (energy < 0.01) return;
-  const JIT = 0.016 * energy, DR = 0.0009 * energy, h = (G-1)/2;
-  for (let s = 0; s < 2; s++) for (let p = 0; p < NP; p++) {
+  if (energy < 0.01) return;               // Stille: kein Korn bewegt sich
+  const h = (G-1)/2, hd = D/2;
+  CNT.fill(0);
+  for (let p = 0; p < NP; p++) {
+    const ci = ((P[2*p]+1)*hd)|0, cj = ((P[2*p+1]+1)*hd)|0;
+    if (ci >= 0 && ci < D && cj >= 0 && cj < D) CNT[cj*D+ci]++;
+  }
+  // ein Schritt pro Frame – Werte so skaliert, dass der Sand zügig zu den Linien wandert
+  const JIT = 0.0226 * energy, DR = 0.0018 * energy;
+  for (let p = 0; p < NP; p++) {
     let x = P[2*p], y = P[2*p+1];
-    const fx = (x+1)*h, fy = (y+1)*h;
-    let i = fx|0, j = fy|0;
-    if (i < 1) i = 1; else if (i > G-3) i = G-3;
-    if (j < 1) j = 1; else if (j > G-3) j = G-3;
-    const ax = fx - i, ay = fy - j, c = j*G+i;
-    const v = (V[c]*(1-ax) + V[c+1]*ax)*(1-ay) + (V[c+G]*(1-ax) + V[c+G+1]*ax)*ay;
-    const gx = (GX[c]*(1-ax) + GX[c+1]*ax)*(1-ay) + (GX[c+G]*(1-ax) + GX[c+G+1]*ax)*ay;
-    const gy = (GY[c]*(1-ax) + GY[c+1]*ax)*(1-ay) + (GY[c+G]*(1-ax) + GY[c+G+1]*ax)*ay;
-    const k = (v * v * 2 + v * .4) * JIT + 0.0035 * energy; // Sand hüpft, wo es schwingt
-    x += (rnd() - .5) * k - gx * DR;
-    y += (rnd() - .5) * k - gy * DR;
+    {
+      const fx = (x+1)*h, fy = (y+1)*h;
+      let i = fx|0, j = fy|0;
+      if (i < 1) i = 1; else if (i > G-3) i = G-3;
+      if (j < 1) j = 1; else if (j > G-3) j = G-3;
+      const ax = fx - i, ay = fy - j, c = j*G+i;
+      const v = (V[c]*(1-ax) + V[c+1]*ax)*(1-ay) + (V[c+G]*(1-ax) + V[c+G+1]*ax)*ay;
+      const gx = (GX[c]*(1-ax) + GX[c+1]*ax)*(1-ay) + (GX[c+G]*(1-ax) + GX[c+G+1]*ax)*ay;
+      const gy = (GY[c]*(1-ax) + GY[c+1]*ax)*(1-ay) + (GY[c+G]*(1-ax) + GY[c+G+1]*ax)*ay;
+      const k = (v * v * 2 + v * .4) * JIT + 0.005 * energy; // Sand hüpft, wo es schwingt
+      x += (rnd() - .5) * k - gx * DR;
+      y += (rnd() - .5) * k - gy * DR;
+    }
+    // Platz machen, wenn die eigene Zelle voll ist
+    let ci = ((x+1)*hd)|0, cj = ((y+1)*hd)|0;
+    if (ci < 2) ci = 2; else if (ci > D-3) ci = D-3;
+    if (cj < 2) cj = 2; else if (cj > D-3) cj = D-3;
+    const cc = cj*D+ci, over = CNT[cc] - CAP;
+    if (over > 0) {
+      // nur solange die Platte schwingt: überfüllte Stellen rütteln sich auseinander (wie echter Sand)
+      const f = Math.min(over / CAP, 1) * Math.min(1, energy * 2);
+      x += (rnd() - .5) * CJ * f;
+      y += (rnd() - .5) * CJ * f;
+    }
     const r2 = x*x + y*y;
-    if (r2 > 0.955) { const f = 0.975/Math.sqrt(r2); x *= f; y *= f; }
+    if (r2 > 0.955) { const r = Math.sqrt(r2), f = (1.95 - r)/r * 0.995; x *= f; y *= f; } // vom Rand zurückprallen statt kleben
     P[2*p] = x; P[2*p+1] = y;
   }
 }
@@ -232,7 +259,7 @@ void main(){
   float g = texture2D(F,t).r*.4 + (texture2D(F,t+vec2(o,0)).r + texture2D(F,t-vec2(o,0)).r
           + texture2D(F,t+vec2(0,o)).r + texture2D(F,t-vec2(0,o)).r)*.15;
   // Schwingungsenergie: hellblau → himmelblau → pink → weiß → orange
-  vec3 c0 = vec3(.72,.82,1.), c1 = vec3(.36,.62,1.), c2 = vec3(.92,.45,1.), c3 = vec3(1.,.96,.98), c4 = vec3(1.,.55,.16);
+  vec3 c0 = vec3(.70,.86,1.), c1 = vec3(.30,.72,1.), c2 = vec3(.92,.45,1.), c3 = vec3(1.,.96,.98), c4 = vec3(1.,.55,.16);
   vec3 glow = g < .22 ? mix(c0, c1, g/.22) : g < .45 ? mix(c1, c2, (g-.22)/.23) : g < .7 ? mix(c2, c3, (g-.45)/.25) : mix(c3, c4, (g-.7)/.3);
   float al = smoothstep(.01, .3, g) * mix(.6, .8, dark);
   float disc = smoothstep(1.005, .99, r);
@@ -285,8 +312,8 @@ function resize(){
 addEventListener('resize', resize); resize();
 
 const COL = {
-  light: {bg:[.925,.933,.953], plate:[.972,.976,.988], blue:[.13,.21,1.], sand:[.10,.17,.95], sand2:[.38,.58,1.]},
-  dark:  {bg:[.02,.027,.10],  plate:[.04,.055,.17],  blue:[.49,.58,1.], sand:[.45,.56,1.], sand2:[.55,.85,1.]}
+  light: {bg:[.925,.933,.953], plate:[.972,.976,.988], blue:[.13,.21,1.], sand:[.10,.17,.95], sand2:[.20,.55,1.]},
+  dark:  {bg:[.02,.027,.10],  plate:[.04,.055,.17],  blue:[.49,.58,1.], sand:[.45,.56,1.], sand2:[.45,.80,1.]}
 };
 
 function draw(T){
@@ -314,13 +341,13 @@ function draw(T){
   gl.uniform1f(u(sandP,'pix'), pixel ? 1 : 0);
   gl.uniform1f(u(sandP,'cell'), cell);
   gl.uniform1f(u(sandP,'ps'), pixel ? cell*.84 : 1.7*dpr);
-  gl.uniform1f(u(sandP,'al'), pixel ? (dark ? .32 : .55) : (dark ? .3 : .5));
+  gl.uniform1f(u(sandP,'al'), pixel ? (dark ? .32 : .55) : (dark ? .22 : .6));
   gl.uniform3fv(u(sandP,'col'), c.sand);
   gl.bindBuffer(gl.ARRAY_BUFFER, sandBuf);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, P);
   la = gl.getAttribLocation(sandP, 'a');
   gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 0, 0);
-  // ein Drittel des Sands in hellerem Himmelblau, der Rest Kobalt
+  // ein Drittel des Sands in Cyan, der Rest Kobalt
   const n2 = Math.floor(NP/3);
   gl.uniform3fv(u(sandP,'col'), c.sand2);
   gl.drawArrays(gl.POINTS, 0, n2);
