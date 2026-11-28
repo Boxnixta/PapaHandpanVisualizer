@@ -1,2 +1,0 @@
-# PapaHandpanVisualizer
-Für Papa

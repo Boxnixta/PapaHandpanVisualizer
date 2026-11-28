@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Klangbild für Papa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, ruhig, persönlich – ein Geschenk
+   IDEA: echte Chladni-Platte, rund wie die Handpan; Sand wandert zu den Knotenlinien
+   PICTURE: blauer Sand auf einer Scheibe, darunter leuchtet die Schwingung (blau → pink → orange)
+   COLOUR/TYPE: Kobaltblau führt; Pink/Weiß/Orange = Schwingungsenergie; Cormorant kursiv + Inter
+   LAYOUT: Vollbild, Intro mittig, Hz oben links, Regler unten */
+:root{--bg:#eceef3;--ink:#141a3a;--soft:#5a6180;--blue:#2236ff;--btn:rgba(255,255,255,.7)}
+:root[data-theme=dark]{--bg:#05071a;--ink:#e9ecff;--soft:#9aa3d6;--blue:#7d93ff;--btn:rgba(10,14,44,.7)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font:16px/1.5 Inter,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+#intro{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--bg) 40%,transparent),var(--bg) 72%);transition:opacity 1.4s;z-index:3}
+#intro.hide{opacity:0;pointer-events:none}
+h1{font:italic 500 clamp(46px,10vw,90px)/1.05 'Cormorant Garamond',Georgia,serif;margin:0 0 14px;color:var(--blue)}
+#intro p{max-width:28em;margin:0 auto 30px;color:var(--soft);font-size:17px}
+button{font:500 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 20px;border-radius:999px;border:1px solid var(--blue);background:var(--blue);color:#fff;cursor:pointer;margin:5px}
+button.ghost{background:var(--btn);color:var(--ink);backdrop-filter:blur(6px)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+#hz{position:fixed;top:14px;left:16px;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums;pointer-events:none;z-index:2}
+#hz b{font-weight:500;color:var(--blue);font-size:22px;display:block;line-height:1.1}
+#note{position:fixed;top:16px;left:0;right:0;text-align:center;font-size:13px;color:var(--soft);pointer-events:none;transition:opacity 1.5s;opacity:0;padding:0 110px;z-index:2}
+#ui{position:fixed;left:0;right:0;bottom:max(44px,calc(env(safe-area-inset-bottom) + 40px));display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px;padding:0 10px;transition:opacity .8s;z-index:2}
+#ui.idle{opacity:.25}
+#ui label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft);padding:0 14px;min-height:44px;border-radius:999px;background:var(--btn);margin:5px;backdrop-filter:blur(6px)}
+input[type=range]{width:min(150px,30vw);accent-color:var(--blue);height:28px}
+#sig{position:fixed;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));text-align:center;font:italic 500 19px 'Cormorant Garamond',Georgia,serif;color:var(--soft);pointer-events:none;padding:0 16px;z-index:2}
+.pre #ui,.pre #hz{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){#intro,#note,#ui{transition:none}}
+</style>
+</head>
+<body class="pre">
+<canvas id="c"></canvas>
+
+<div id="intro">
+  <div>
+    <h1>Für Papa</h1>
+    <p>Spiel deine Handpan, und die Scheibe hört zu. Wie auf einer echten Chladni-Platte wandert der Sand dorthin, wo das Metall stillsteht. Jeder Ton zeichnet sein eigenes Muster, und je höher und voller der Klang, desto feiner wird das Mandala.</p>
+    <button id="mic">Mit Mikrofon spielen</button>
+    <button id="tap" class="ghost">Ohne Mikro – antippen</button>
+  </div>
+</div>
+
+<div id="hz"><b id="hzv">–</b><span id="hzn">Hz</span></div>
+<div id="note"></div>
+<div id="ui">
+  <button id="micBtn" class="ghost">Mikro an</button>
+  <button id="theme" class="ghost">Dunkel</button>
+  <button id="look" class="ghost">Pixel</button>
+  <label>Schlicht <input id="size" type="range" min="0.6" max="2.4" step="0.01" value="1.25" aria-label="Plattengröße"> Mandala</label>
+  <button id="scatter" class="ghost">Neu streuen</button>
+  <button id="fs" class="ghost">Vollbild</button>
+</div>
+<div id="sig">Alles Liebe zum Geburtstag, Papa · Bonita</div>
+
+<script>
+{
+// ---------- Theme ----------
+const root = document.documentElement;
+let theme = 'light';
+try { theme = localStorage.getItem('kb-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch(e){}
+const themeBtn = document.getElementById('theme');
+function applyTheme(){
+  root.dataset.theme = theme;
+  themeBtn.textContent = theme === 'dark' ? 'Hell' : 'Dunkel';
+  try { localStorage.setItem('kb-theme', theme); } catch(e){}
+}
+applyTheme();
+themeBtn.onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; applyTheme(); };
+
+let pixel = false;
+const lookBtn = document.getElementById('look');
+lookBtn.onclick = () => { pixel = !pixel; lookBtn.textContent = pixel ? 'Sand' : 'Pixel'; };
+const sizeIn = document.getElementById('size');
+
+// ---------- Physik: Bessel-Tabelle & Eigenmoden der runden Platte ----------
+// Mode (n,m): Auslenkung = J_n(k·r) · cos(n·(θ − θ0)); n = Anzahl Knotendurchmesser, m = Ringe.
+// Biegewellen in Platten: f ∝ k²  →  k = sqrt(f / C) · Plattengröße
+const NMAX = 18, XMAX = 48, DX = 0.02, NX = Math.ceil(XMAX/DX) + 2;
+const JT = new Float32Array((NMAX+1) * NX);
+for (let n = 0; n <= NMAX; n++) {
+  for (let i = 0; i < NX; i++) {
+    const x = i*DX, S = 160; let s = 0;
+    for (let j = 0; j < S; j++) { const t = (j+.5)/S*Math.PI; s += Math.cos(n*t - x*Math.sin(t)); }
+    JT[n*NX + i] = s / S;
+  }
+}
+function J(n, x){ const f = x/DX, i = f|0; if (i >= NX-1) return 0; const a = JT[n*NX+i]; return a + (JT[n*NX+i+1]-a)*(f-i); }
+
+const modes = []; // {n,k,amp,th}
+for (let n = 0; n <= NMAX; n++) {
+  let prev = J(n, 0.3);
+  for (let i = Math.round(0.3/DX)+1; i < NX-1; i++) {
+    const v = JT[n*NX+i];
+    if ((v > 0) !== (prev > 0) && i*DX < XMAX - 1) modes.push({n, k: i*DX, amp: 0, th: 0});
+    prev = v;
+  }
+}
+const C0 = 147 / 25;   // D3 (147 Hz) → k≈5 bei Größe 1
+const BW = 0.45;       // Resonanzbreite in k
+
+function excite(peaks, r0, th0){
+  const S = +sizeIn.value;
+  for (const p of peaks) {
+    const kd = Math.sqrt(p.f / C0) * S;
+    if (kd > XMAX - 2) continue;
+    // Die Platte antwortet vor allem mit der Mode, die am besten in Resonanz ist
+    // und die vom Anschlagpunkt am stärksten getroffen wird.
+    let best = null, bs = 0;
+    for (const m of modes) {
+      const dk = (kd - m.k) / BW;
+      if (dk > 3 || dk < -3) continue;
+      const res = 1 / (1 + dk*dk);                        // Resonanzkurve
+      const ex = Math.abs(J(m.n, m.k * r0)) + 0.06;        // Kopplung am Anschlagpunkt
+      const sc = res * ex;
+      if (sc > bs) { bs = sc; best = m; }
+    }
+    if (best) {
+      const t = Math.min(1, p.a * (0.55 + bs));
+      if (t > best.amp) { best.amp = t; best.th = th0; }
+    }
+  }
+}
+
+// ---------- Feld-Gitter ----------
+const G = 128, GG = G*G;
+const V = new Float32Array(GG), GX = new Float32Array(GG), GY = new Float32Array(GG);
+const TEX = new Uint8Array(GG);
+const cells = [], RR = [], CS = [], SN = [];
+for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+  const x = -1 + 2*i/(G-1), y = -1 + 2*j/(G-1), r = Math.hypot(x, y);
+  if (r < 1.06) { cells.push(j*G+i); RR.push(r); CS.push(Math.atan2(y, x)); }
+}
+const NC = cells.length;
+const cosN = [], sinN = [];
+for (let n = 0; n <= NMAX; n++) {
+  const c = new Float32Array(NC), s = new Float32Array(NC);
+  for (let q = 0; q < NC; q++) { c[q] = Math.cos(n*CS[q]); s[q] = Math.sin(n*CS[q]); }
+  cosN.push(c); sinN.push(s);
+}
+const A = new Float32Array(NC);
+let energy = 0;
+
+function computeField(){
+  const act = modes.filter(m => m.amp > 0.015).sort((a,b) => b.amp - a.amp).slice(0, 10);
+  energy = Math.min(1, act.reduce((s,m) => s + m.amp, 0));
+  A.fill(0);
+  for (const m of act) {
+    const cn = Math.cos(m.n*m.th), sn = Math.sin(m.n*m.th), c = cosN[m.n], s = sinN[m.n];
+    for (let q = 0; q < NC; q++) A[q] += m.amp * J(m.n, m.k*RR[q]) * (c[q]*cn + s[q]*sn);
+  }
+  let vmax = 1e-6;
+  for (let q = 0; q < NC; q++) { const v = Math.abs(A[q]); if (v > vmax) vmax = v; }
+  V.fill(0);
+  for (let q = 0; q < NC; q++) V[cells[q]] = Math.abs(A[q]) / vmax;
+  const h = (G-1)/2;
+  for (let j = 1; j < G-1; j++) for (let i = 1; i < G-1; i++) {
+    const c = j*G+i;
+    GX[c] = (V[c+1] - V[c-1]) * h * .5;
+    GY[c] = (V[c+G] - V[c-G]) * h * .5;
+  }
+  for (let c = 0; c < GG; c++) TEX[c] = Math.min(255, V[c] * energy * 255);
+  for (const m of modes) m.amp *= 0.972;
+}
+
+// ---------- Sand ----------
+const NP = innerWidth < 700 ? 26000 : 42000;
+const P = new Float32Array(NP*2);
+let seed = 1234567;
+function rnd(){ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; }
+function scatter(){
+  for (let p = 0; p < NP; p++) {
+    const a = rnd()*Math.PI*2, r = Math.sqrt(rnd())*0.97;
+    P[2*p] = Math.cos(a)*r; P[2*p+1] = Math.sin(a)*r;
+  }
+}
+scatter();
+document.getElementById('scatter').onclick = scatter;
+
+function stepSand(){
+  if (energy < 0.01) return;
+  const JIT = 0.016 * energy, DR = 0.0009 * energy, h = (G-1)/2;
+  for (let s = 0; s < 2; s++) for (let p = 0; p < NP; p++) {
+    let x = P[2*p], y = P[2*p+1];
+    const fx = (x+1)*h, fy = (y+1)*h;
+    let i = fx|0, j = fy|0;
+    if (i < 1) i = 1; else if (i > G-3) i = G-3;
+    if (j < 1) j = 1; else if (j > G-3) j = G-3;
+    const ax = fx - i, ay = fy - j, c = j*G+i;
+    const v = (V[c]*(1-ax) + V[c+1]*ax)*(1-ay) + (V[c+G]*(1-ax) + V[c+G+1]*ax)*ay;
+    const gx = (GX[c]*(1-ax) + GX[c+1]*ax)*(1-ay) + (GX[c+G]*(1-ax) + GX[c+G+1]*ax)*ay;
+    const gy = (GY[c]*(1-ax) + GY[c+1]*ax)*(1-ay) + (GY[c+G]*(1-ax) + GY[c+G+1]*ax)*ay;
+    const k = (v * v * 2 + v * .4) * JIT + 0.0035 * energy; // Sand hüpft, wo es schwingt
+    x += (rnd() - .5) * k - gx * DR;
+    y += (rnd() - .5) * k - gy * DR;
+    const r2 = x*x + y*y;
+    if (r2 > 0.955) { const f = 0.975/Math.sqrt(r2); x *= f; y *= f; }
+    P[2*p] = x; P[2*p+1] = y;
+  }
+}
+
+// ---------- WebGL ----------
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl', {antialias:false, alpha:false, premultipliedAlpha:false});
+function sh(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error("LINK", gl.getProgramInfoLog(p)); return p;
+}
+const glowP = program(`attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`, `
+precision highp float;
+uniform sampler2D F; uniform vec2 R; uniform float rad, dark, T, E;
+uniform vec3 bg, plate, blue;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+void main(){
+  vec2 p = (gl_FragCoord.xy - .5*R) / rad;
+  float r = length(p);
+  vec2 t = p*.5 + .5;
+  float o = 2.5/128.;
+  float g = texture2D(F,t).r*.4 + (texture2D(F,t+vec2(o,0)).r + texture2D(F,t-vec2(o,0)).r
+          + texture2D(F,t+vec2(0,o)).r + texture2D(F,t-vec2(0,o)).r)*.15;
+  vec3 c1 = vec3(.55,.70,1.), c2 = vec3(.92,.45,1.), c3 = vec3(1.,.96,.98), c4 = vec3(1.,.55,.16);
+  vec3 glow = g < .35 ? mix(c1, c2, g/.35) : g < .65 ? mix(c2, c3, (g-.35)/.3) : mix(c3, c4, (g-.65)/.35);
+  float al = smoothstep(.04, .55, g) * mix(.55, .75, dark);
+  float disc = smoothstep(1.005, .99, r);
+  vec3 col = mix(bg, plate, disc);
+  col = mix(col, glow, al*disc);
+  float rim = exp(-pow((r-1.)*rad/2., 2.));
+  col = mix(col, blue, rim*(.35 + .5*E));
+  col += blue * exp(-max(r-1.,0.)*7.) * step(1.,r) * (.05 + .12*E) * mix(.6, 1.4, dark);
+  col += (hash(gl_FragCoord.xy + floor(T*30.)) - .5) * .035;
+  gl_FragColor = vec4(col, 1.);
+}`);
+const sandP = program(`
+attribute vec2 a; uniform vec2 R; uniform float rad, ps, pix, cell;
+void main(){
+  vec2 px = .5*R + a*rad;
+  if (pix > .5) px = (floor(px/cell) + .5) * cell;
+  gl_Position = vec4(px/R*2. - 1., 0., 1.);
+  gl_PointSize = ps;
+}`, `
+precision highp float;
+uniform vec3 col; uniform float al, pix;
+void main(){
+  if (pix < .5 && length(gl_PointCoord - .5) > .5) discard;
+  gl_FragColor = vec4(col, al);
+}`);
+
+const triBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const sandBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, sandBuf);
+gl.bufferData(gl.ARRAY_BUFFER, P.byteLength, gl.DYNAMIC_DRAW);
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, G, G, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, TEX);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const u = (p, n) => gl.getUniformLocation(p, n);
+
+let dpr = 1, rad = 100;
+function resize(){
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(innerWidth*dpr); cv.height = Math.round(innerHeight*dpr);
+  gl.viewport(0, 0, cv.width, cv.height);
+  rad = Math.min(cv.width, cv.height*0.82) * 0.44;
+}
+addEventListener('resize', resize); resize();
+
+const COL = {
+  light: {bg:[.925,.933,.953], plate:[.972,.976,.988], blue:[.13,.21,1.], sand:[.10,.17,.95]},
+  dark:  {bg:[.02,.027,.10],  plate:[.04,.055,.17],  blue:[.49,.58,1.], sand:[.45,.56,1.]}
+};
+
+function draw(T){
+  const c = COL[theme], dark = theme === 'dark' ? 1 : 0;
+  gl.disable(gl.BLEND);
+  gl.useProgram(glowP);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, G, G, gl.LUMINANCE, gl.UNSIGNED_BYTE, TEX);
+  gl.uniform1i(u(glowP,'F'), 0);
+  gl.uniform2f(u(glowP,'R'), cv.width, cv.height);
+  gl.uniform1f(u(glowP,'rad'), rad); gl.uniform1f(u(glowP,'dark'), dark);
+  gl.uniform1f(u(glowP,'T'), T); gl.uniform1f(u(glowP,'E'), energy);
+  gl.uniform3fv(u(glowP,'bg'), c.bg); gl.uniform3fv(u(glowP,'plate'), c.plate); gl.uniform3fv(u(glowP,'blue'), c.blue);
+  gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+  let la = gl.getAttribLocation(glowP, 'a');
+  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.enable(gl.BLEND);
+  if (dark) gl.blendFunc(gl.SRC_ALPHA, gl.ONE); else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(sandP);
+  const cell = Math.max(4*dpr, rad/64);
+  gl.uniform2f(u(sandP,'R'), cv.width, cv.height);
+  gl.uniform1f(u(sandP,'rad'), rad);
+  gl.uniform1f(u(sandP,'pix'), pixel ? 1 : 0);
+  gl.uniform1f(u(sandP,'cell'), cell);
+  gl.uniform1f(u(sandP,'ps'), pixel ? cell*.84 : 1.7*dpr);
+  gl.uniform1f(u(sandP,'al'), pixel ? (dark ? .32 : .55) : (dark ? .42 : .5));
+  gl.uniform3fv(u(sandP,'col'), c.sand);
+  gl.bindBuffer(gl.ARRAY_BUFFER, sandBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, P);
+  la = gl.getAttribLocation(sandP, 'a');
+  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, NP);
+}
+
+// ---------- Audio ----------
+let ac = null, an = null, timeD, freqD, master;
+function ensureAudio(){
+  if (ac) return;
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  an = ac.createAnalyser(); an.fftSize = 8192; an.smoothingTimeConstant = .4;
+  timeD = new Float32Array(an.fftSize); freqD = new Float32Array(an.frequencyBinCount);
+  master = ac.createGain(); master.gain.value = .5; master.connect(ac.destination);
+}
+const NAMES = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','H'];
+const hzv = document.getElementById('hzv'), hzn = document.getElementById('hzn');
+function showHz(f){
+  const midi = Math.round(69 + 12*Math.log2(f/440));
+  hzv.textContent = Math.round(f) + ' Hz';
+  hzn.textContent = NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi/12) - 1);
+}
+function strikeFor(f){
+  if (f < 175) return [0, 0];                                     // tiefer Ding: Mitte
+  const midi = 69 + 12*Math.log2(f/440), pc = ((Math.round(midi) % 12) + 12) % 12;
+  return [0.62, pc/12*Math.PI*2 + Math.PI/2];
+}
+
+function peaks(){
+  an.getFloatFrequencyData(freqD);
+  const bin = ac.sampleRate / an.fftSize, out = [];
+  const lo = Math.floor(100/bin), hi = Math.floor(4200/bin);
+  for (let i = lo; i < hi; i++) {
+    const d = freqD[i];
+    if (d > -68 && d > freqD[i-1] && d >= freqD[i+1] && d > freqD[i-3] + 6 && d > freqD[i+3] + 6) out.push({f: i*bin, a: Math.min(1, (d + 75)/45)});
+  }
+  return out.sort((a,b) => b.a - a.a).slice(0, 4);
+}
+
+// Handpan-Synth (D Kurd): Grundton, Oktave, Duodezime – wie eine gestimmte Handpan
+const DING = 50, FIELDS = [57,58,60,62,64,65,67,69];
+function pluck(midi){
+  ensureAudio();
+  const f0 = 440*Math.pow(2, (midi-69)/12), t = ac.currentTime;
+  const out = ac.createGain();
+  out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(.6, t + .006);
+  out.gain.exponentialRampToValueAtTime(.0008, t + 3.6);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400;
+  out.connect(lp); lp.connect(master);
+  [[1,1],[2,.32],[3,.14]].forEach(([k,g]) => {
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.frequency.value = f0*k; og.gain.value = g;
+    o.connect(og); og.connect(out); o.start(t); o.stop(t + 3.8);
+  });
+  return f0;
+}
+let tapUntil = 0, tapPeaks = [], tapR = 0, tapTh = 0;
+cv.addEventListener('pointerdown', e => {
+  if (!started) return;
+  const r = cv.getBoundingClientRect();
+  const x = ((e.clientX - r.left)*dpr - cv.width/2)/rad, y = (cv.height/2 - (e.clientY - r.top)*dpr)/rad;
+  const d = Math.hypot(x, y);
+  if (d > 1.05) return;
+  let midi;
+  const th = Math.atan2(y, x);
+  if (d < .28) midi = DING;
+  else { const a = ((Math.PI/2 - th) + Math.PI*4) % (Math.PI*2); midi = FIELDS[Math.floor(a/(Math.PI*2)*8) % 8]; }
+  const f0 = pluck(midi);
+  tapPeaks = [{f:f0, a:1}, {f:f0*2, a:.55}, {f:f0*3, a:.3}];
+  tapR = Math.min(d, .95); tapTh = th; tapUntil = now() + .5;
+  showHz(f0);
+});
+
+// ---------- Start / UI ----------
+let started = false, micOn = false, lastRms = 0, strike = [0.62, 0];
+const t0 = performance.now(), now = () => (performance.now() - t0)/1000;
+const intro = document.getElementById('intro'), note = document.getElementById('note'), ui = document.getElementById('ui');
+let noteT;
+function showNote(txt, ms){ note.textContent = txt; note.style.opacity = 1; clearTimeout(noteT); noteT = setTimeout(() => note.style.opacity = 0, ms); }
+function begin(msg){
+  started = true; intro.classList.add('hide'); document.body.classList.remove('pre');
+  scatter();
+  showNote(msg, 8000); poke();
+}
+// Mikro an/aus – jederzeit umschaltbar. Antippen funktioniert immer zusätzlich.
+let micStream = null, micSrc = null, micBusy = false;
+const micBtn = document.getElementById('micBtn');
+function micLabel(){ micBtn.textContent = micOn ? 'Mikro aus' : 'Mikro an'; }
+async function startMic(){
+  if (micBusy || micOn) return micOn;
+  micBusy = true;
+  try {
+    ensureAudio(); await ac.resume();
+    micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+    micSrc = ac.createMediaStreamSource(micStream);
+    micSrc.connect(an);
+    micOn = true; lastRms = 0;
+  } catch(err) { micOn = false; }
+  micBusy = false; micLabel();
+  return micOn;
+}
+function stopMic(){
+  micOn = false;
+  try { if (micSrc) micSrc.disconnect(); } catch(e) {}
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  micSrc = null; micStream = null; micLabel();
+}
+micBtn.onclick = async () => {
+  if (micOn) { stopMic(); showNote('Mikro aus – tippe auf die Scheibe, um sie klingen zu lassen.', 5000); }
+  else if (await startMic()) showNote('Mikro an – ich höre zu.', 4000);
+  else showNote('Kein Mikrofon verfügbar – Antippen geht weiterhin.', 5000);
+};
+document.getElementById('mic').onclick = async () => {
+  if (await startMic()) begin('Ich höre zu. Blau ist der Sand, Pink und Orange zeigen, wo das Metall am stärksten schwingt.');
+  else begin('Kein Mikrofon verfügbar – tippe auf die Scheibe. Die Mitte ist der tiefe Ding.');
+};
+document.getElementById('tap').onclick = () => {
+  ensureAudio(); ac.resume();
+  begin('Tippe auf die Scheibe – die Mitte ist der tiefe Ding, rundherum liegen die Tonfelder.');
+};
+document.getElementById('fs').onclick = () => {
+  const el = document.documentElement;
+  try {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else { const r = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (r && r.catch) r.catch(() => {}); }
+  } catch(e) {}
+};
+let idleT;
+function poke(){ ui.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => ui.classList.add('idle'), 4000); }
+addEventListener('pointermove', poke); addEventListener('pointerdown', poke);
+
+// Vorschau vor dem Start: die Platte spielt sich selbst eine D-Kurd-Skala
+const DEMO = [DING, 57, 62, 65, 69, 64, 60, 67];
+let demoI = 0, demoNext = 0;
+
+// ---------- Loop ----------
+function frame(){
+  const T = now();
+  if (!started && T > demoNext) {
+    const f0 = 440*Math.pow(2, (DEMO[demoI % DEMO.length]-69)/12);
+    excite([{f:f0, a:.8}, {f:f0*2, a:.4}], demoI % DEMO.length === 0 ? 0 : .62, demoI*1.1);
+    demoI++; demoNext = T + 2.6;
+  }
+  if (T < tapUntil) excite(tapPeaks.map(p => ({f:p.f, a:p.a*(tapUntil - T)*2})), tapR, tapTh);
+  if (micOn) {
+    an.getFloatTimeDomainData(timeD);
+    let s = 0; for (let i = 0; i < timeD.length; i += 4) s += timeD[i]*timeD[i];
+    const rms = Math.sqrt(s/(timeD.length/4));
+    const pk = peaks();
+    if (pk.length) {
+      if (rms > lastRms*1.6 && rms > .01) strike = strikeFor(pk[0].f);
+      excite(pk, strike[0], strike[1]);
+      if (rms > .008) showHz(pk[0].f);
+    }
+    lastRms += (rms - lastRms)*.2;
+  }
+  computeField();
+  stepSand();
+  draw(T);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
