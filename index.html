@@ -152,7 +152,7 @@ const A = new Float32Array(NC);
 let energy = 0;
 
 function computeField(){
-  const act = modes.filter(m => m.amp > 0.015).sort((a,b) => b.amp - a.amp).slice(0, 10);
+  const act = modes.filter(m => m.amp > 0.015).sort((a,b) => b.amp - a.amp).slice(0, 8);
   energy = Math.min(1, act.reduce((s,m) => s + m.amp, 0));
   A.fill(0);
   for (const m of act) {
@@ -175,6 +175,9 @@ function computeField(){
 
 // ---------- Sand ----------
 const NP = 40000;
+// Handy/Tablet: weniger Körner zum Start; danach passt sich die Menge automatisch an die Geräteleistung an
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+let nAct = TOUCH ? 24000 : NP;
 const P = new Float32Array(NP*2);
 let seed = 1234567;
 function rnd(){ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; }
@@ -195,13 +198,13 @@ function stepSand(){
   if (energy < 0.01) return;               // Stille: kein Korn bewegt sich
   const h = (G-1)/2, hd = D/2;
   CNT.fill(0);
-  for (let p = 0; p < NP; p++) {
+  for (let p = 0; p < nAct; p++) {
     const ci = ((P[2*p]+1)*hd)|0, cj = ((P[2*p+1]+1)*hd)|0;
     if (ci >= 0 && ci < D && cj >= 0 && cj < D) CNT[cj*D+ci]++;
   }
   // ein Schritt pro Frame – Werte so skaliert, dass der Sand zügig zu den Linien wandert
   const JIT = 0.0226 * energy, DR = 0.0018 * energy;
-  for (let p = 0; p < NP; p++) {
+  for (let p = 0; p < nAct; p++) {
     let x = P[2*p], y = P[2*p+1];
     {
       const fx = (x+1)*h, fy = (y+1)*h;
@@ -304,7 +307,7 @@ const u = (p, n) => gl.getUniformLocation(p, n);
 
 let dpr = 1, rad = 100;
 function resize(){
-  dpr = Math.min(devicePixelRatio || 1, 2);
+  dpr = Math.min(devicePixelRatio || 1, TOUCH ? 1.5 : 2);
   cv.width = Math.round(innerWidth*dpr); cv.height = Math.round(innerHeight*dpr);
   gl.viewport(0, 0, cv.width, cv.height);
   rad = Math.min(cv.width, cv.height*0.82) * 0.44;
@@ -344,15 +347,15 @@ function draw(T){
   gl.uniform1f(u(sandP,'al'), pixel ? (dark ? .32 : .55) : (dark ? .22 : .6));
   gl.uniform3fv(u(sandP,'col'), c.sand);
   gl.bindBuffer(gl.ARRAY_BUFFER, sandBuf);
-  gl.bufferSubData(gl.ARRAY_BUFFER, 0, P);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, P.subarray(0, nAct*2));
   la = gl.getAttribLocation(sandP, 'a');
   gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 0, 0);
   // ein Drittel des Sands in Cyan, der Rest Kobalt
-  const n2 = Math.floor(NP/3);
+  const n2 = Math.floor(nAct/3);
   gl.uniform3fv(u(sandP,'col'), c.sand2);
   gl.drawArrays(gl.POINTS, 0, n2);
   gl.uniform3fv(u(sandP,'col'), c.sand);
-  gl.drawArrays(gl.POINTS, n2, NP - n2);
+  gl.drawArrays(gl.POINTS, n2, nAct - n2);
 }
 
 // ---------- Audio ----------
@@ -363,6 +366,12 @@ function ensureAudio(){
   an = ac.createAnalyser(); an.fftSize = 8192; an.smoothingTimeConstant = .4;
   timeD = new Float32Array(an.fftSize); freqD = new Float32Array(an.frequencyBinCount);
   master = ac.createGain(); master.gain.value = .5; master.connect(ac.destination);
+  // Safari/iPad: Ein Analyser, der nirgendwo zum Ausgang führt, wird nicht berechnet → bleibt stumm.
+  // Darum hängt er über einen stummen Gain (0) am Ausgang – man hört nichts, aber er läuft.
+  const mute = ac.createGain(); mute.gain.value = 0;
+  an.connect(mute); mute.connect(ac.destination);
+  // iOS unterbricht den Audio-Kontext manchmal (z. B. wenn das Mikro startet) → wieder anwerfen
+  ac.onstatechange = () => { if (ac.state !== 'running' && ac.state !== 'closed') ac.resume().catch(() => {}); };
 }
 const NAMES = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','H'];
 const hzv = document.getElementById('hzv'), hzn = document.getElementById('hzn');
@@ -381,9 +390,13 @@ function peaks(){
   an.getFloatFrequencyData(freqD);
   const bin = ac.sampleRate / an.fftSize, out = [];
   const lo = Math.floor(100/bin), hi = Math.floor(4200/bin);
+  // Schwelle relativ zum Grundrauschen statt fest – jedes Gerät hat ein anderes Mikro-Level
+  let mean = 0; for (let i = lo; i < hi; i++) mean += Math.max(freqD[i], -140);
+  mean /= (hi - lo);
+  const thr = Math.max(-95, mean + 22);
   for (let i = lo; i < hi; i++) {
     const d = freqD[i];
-    if (d > -68 && d > freqD[i-1] && d >= freqD[i+1] && d > freqD[i-3] + 6 && d > freqD[i+3] + 6) out.push({f: i*bin, a: Math.min(1, (d + 75)/45)});
+    if (d > thr && d > freqD[i-1] && d >= freqD[i+1] && d > freqD[i-3] + 6 && d > freqD[i+3] + 6) out.push({f: i*bin, a: Math.min(1, (d - thr + 8)/35)});
   }
   return out.sort((a,b) => b.a - a.a).slice(0, 4);
 }
@@ -445,6 +458,7 @@ async function startMic(){
     micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
     micSrc = ac.createMediaStreamSource(micStream);
     micSrc.connect(an);
+    await ac.resume();   // iOS: nach der Mikro-Freigabe ist der Kontext oft wieder pausiert
     micOn = true; lastRms = 0;
   } catch(err) { micOn = false; }
   micBusy = false; micLabel();
@@ -484,6 +498,24 @@ addEventListener('pointermove', poke); addEventListener('pointerdown', poke);
 const DEMO = [DING, 57, 62, 65, 69, 64, 60, 67];
 let demoI = 0, demoNext = 0;
 
+// ---------- Leistung ----------
+// Feld nur neu rechnen, wenn etwas schwingt
+let wasLive = true;
+function fieldLive(){
+  const live = modes.some(m => m.amp > 0.015);
+  if (live || wasLive) { wasLive = live; return true; }
+  energy = 0; return false;
+}
+// Bildrate messen und Körnermenge anpassen (Ziel ~50+ fps)
+let lastT = 0, dtAvg = 16, adaptN = 0;
+function adapt(T){
+  const dt = (T - lastT)*1000; lastT = T;
+  if (dt > 0 && dt < 200) dtAvg += (dt - dtAvg)*.05;
+  if (++adaptN % 45) return;
+  if (dtAvg > 21 && nAct > 10000) nAct = Math.floor(nAct*.85);
+  else if (dtAvg < 15 && nAct < NP) nAct = Math.min(NP, Math.floor(nAct*1.08));
+}
+
 // ---------- Loop ----------
 function frame(){
   const T = now();
@@ -499,15 +531,16 @@ function frame(){
     const rms = Math.sqrt(s/(timeD.length/4));
     const pk = peaks();
     if (pk.length) {
-      if (rms > lastRms*1.6 && rms > .01) strike = strikeFor(pk[0].f);
+      if (rms > lastRms*1.6 && rms > .003) strike = strikeFor(pk[0].f);
       excite(pk, strike[0], strike[1]);
-      if (rms > .008) showHz(pk[0].f);
+      if (rms > .002) showHz(pk[0].f);
     }
     lastRms += (rms - lastRms)*.2;
   }
-  computeField();
+  if (fieldLive()) computeField(); else for (const m of modes) m.amp *= 0.972;
   stepSand();
   draw(T);
+  adapt(T);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
